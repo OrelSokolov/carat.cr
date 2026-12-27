@@ -47,8 +47,8 @@ jobs:
             file=carat;     sig="7f454c46"    # ELF
           fi
           # od pads bytes differently on BSD (macOS) and GNU (linux/windows)
-          # runners — strip all whitespace and compare the hex string
-          [ "$(head -c 4 "$file" | od -An -tx1 | tr -d ' \n')" = "$sig" ]
+          # runners — keep hex digits only (also drops any CR from Git Bash)
+          [ "$(head -c 4 "$file" | od -An -tx1 | tr -cd '0-9a-f')" = "$sig" ]
 
       - name: Smoke test (--version)
         shell: bash

@@ -128,7 +128,7 @@ module Carat
       exact = archives.select do |a|
         down = a.name.downcase
         (down.starts_with?("#{name_down}-#{version.downcase}-") ||
-         down.starts_with?("#{name_down}_#{version.downcase}_")) &&
+          down.starts_with?("#{name_down}_#{version.downcase}_")) &&
           classify_os(a.name) == os && classify_arch(a.name) == arch
       end
       match = pick(exact)
@@ -186,9 +186,9 @@ module Carat
         client.connect_timeout = 15.seconds
         client.read_timeout = 30.seconds
         headers = HTTP::Headers{
-          "Accept"                => "application/vnd.github+json",
-          "User-Agent"            => "carat/#{VERSION}",
-          "X-GitHub-Api-Version"  => "2022-11-28",
+          "Accept"               => "application/vnd.github+json",
+          "User-Agent"           => "carat/#{VERSION}",
+          "X-GitHub-Api-Version" => "2022-11-28",
         }
         headers["Authorization"] = "Bearer #{token}" if token
         response = client.get(uri.request_target, headers)
@@ -291,9 +291,9 @@ module Carat
           end
         end
         case response
-        when Bool     then response
-        when String   then redirects > 0 ? download(response, dest, redirects - 1) : false
-        else               false
+        when Bool   then response
+        when String then redirects > 0 ? download(response, dest, redirects - 1) : false
+        else             false
         end
       rescue Socket::Error | IO::Error
         false

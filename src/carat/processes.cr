@@ -21,8 +21,8 @@ module Carat
         # $_.Path бросает на protected-процессах — SilentlyContinue
         quoted = paths.map { |p| "'#{p.gsub("/", "\\").gsub('\'', "''")}'" }
         script = "$paths = @(" + quoted.join(",") + "); " \
-                 "Get-Process -ErrorAction SilentlyContinue | Where-Object { $paths -contains $_.Path } | " \
-                 "ForEach-Object { \"$($_.Id)`t$($_.Path)\" }"
+                                                    "Get-Process -ErrorAction SilentlyContinue | Where-Object { $paths -contains $_.Path } | " \
+                                                    "ForEach-Object { \"$($_.Id)`t$($_.Path)\" }"
         buf = IO::Memory.new
         if Process.run("powershell", ["-NoProfile", "-Command", script], output: buf, error: Process::Redirect::Inherit).success?
           buf.to_s.each_line do |line|

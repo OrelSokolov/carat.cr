@@ -390,14 +390,14 @@ module Carat
       end
     when "deploy"
       case typed[1]?
-      when nil       then ["rollback"] + deploy_servers
+      when nil        then ["rollback"] + deploy_servers
       when "rollback" then deploy_servers
-      else                [] of String
+      else                 [] of String
       end
     when "logs", "status" then deploy_servers
-    when "completion" then ["install"]
-    when "self"       then ["install", "update"]
-    else                   [] of String
+    when "completion"     then ["install"]
+    when "self"           then ["install", "update"]
+    else                       [] of String
     end
   end
 

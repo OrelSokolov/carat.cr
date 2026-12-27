@@ -276,16 +276,16 @@ module Carat
         s << "mkdir -p #{sh(release)}\n"
         payload.each do |n|
           s << "mv #{sh(File.join(remote_tmp, n))} #{sh(File.join(release, n))}" \
-             << " && chmod +x #{sh(File.join(release, n))}\n"
+            << " && chmod +x #{sh(File.join(release, n))}\n"
         end
         changed.each do |spec, _|
           s << "mv #{sh(File.join(remote_tmp, "#{spec.name}.service"))}" \
-             << " #{sh(File.join(SYSTEMD, "#{spec.name}.service"))}\n"
+            << " #{sh(File.join(SYSTEMD, "#{spec.name}.service"))}\n"
         end
         s << "systemctl daemon-reload\n" unless changed.empty?
         link = File.join(deploy_path, "current")
         s << "rm -f #{sh(link + ".tmp")} && ln -s #{sh(release)} #{sh(link + ".tmp")}" \
-           << " && mv -T #{sh(link + ".tmp")} #{sh(link)}\n"
+          << " && mv -T #{sh(link + ".tmp")} #{sh(link)}\n"
         s << "systemctl enable #{names}\n"
         s << "systemctl restart #{names}\n"
         s << "rm -rf #{sh(remote_tmp)}\n"

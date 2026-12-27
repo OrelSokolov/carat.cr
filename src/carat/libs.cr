@@ -308,8 +308,8 @@ module Carat
           "$scope = '#{scope}'",
           "$path = [Environment]::GetEnvironmentVariable('Path', $scope)",
           "if ($null -eq $path) { $path = '' }",
-          "$parts = @($path -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ine $dir.TrimEnd('\')) })",
-          "$has = @($path -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $dir.TrimEnd('\')) }).Count -gt 0",
+          "$parts = @($path -split ';' | Where-Object { $_ -and ($_.TrimEnd('') -ine $dir.TrimEnd('')) })",
+          "$has = @($path -split ';' | Where-Object { $_ -and ($_.TrimEnd('') -ieq $dir.TrimEnd('')) }).Count -gt 0",
           add ? "if (-not $has) { [Environment]::SetEnvironmentVariable('Path', (($parts + $dir) -join ';'), $scope) }" : nil,
           add ? nil : "if ($has) { [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), $scope) }",
         ].compact.join("\n")

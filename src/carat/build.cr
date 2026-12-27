@@ -158,7 +158,6 @@ module Carat
     result
   end
 
-
   # Проверка записываемости каталога ДО клонирования и release-сборки:
   # probe-файл создаётся и удаляется. На Unix прикладная ошибка — EACCES
   # от mkdir или File.write; обе проходят как File::Error/Errno.

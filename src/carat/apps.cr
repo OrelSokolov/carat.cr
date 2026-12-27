@@ -262,7 +262,7 @@ module Carat
           "<key>CFBundlePackageType</key><string>APPL</string>",
           # launchers:args — LaunchServices передаёт их бинарнику бандла
           args.empty? ? "" : %{<key>CFBundleArguments</key>} +
-            %{<array>#{args.map { |a| %{<string>#{xml_escape(a)}</string>} }.join }</array>},
+                             %{<array>#{args.map { |a| %{<string>#{xml_escape(a)}</string>} }.join}</array>},
           "</dict>",
           "</plist>",
         ].reject(&.empty?).join("\n")

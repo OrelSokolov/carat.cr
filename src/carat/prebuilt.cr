@@ -409,6 +409,15 @@ module Carat
         return false unless src
         return false unless Artifact.binary?(src)
         libs = companions(extracted, src, spec)
+        # Архив без объявленных libs.ship требований (например sqlite3.dll)
+        # — негодный: молча поставить неразрешимый бинарник нельзя,
+        # откатываемся на сборку из исходников, как при любой другой
+        # непригодности ассета.
+        missing = Libs.unmet(spec, libs)
+        unless missing.empty?
+          Carat.warning("WARNING: prebuilt #{meta.name} lacks #{missing.join(", ")} declared in libs.ship; building from source")
+          return false
+        end
         isolated = !libs.empty?
         target = File.join(isolated && shard_bin_dir ? shard_bin_dir : bin_dir, Carat.bin_artifact_name(spec.name))
         overwritten = File.exists?(target)

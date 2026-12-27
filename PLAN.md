@@ -133,11 +133,14 @@ binaries:
 ./.carat/bin/                        project — один проект, DLL рядом, отдельный каталог не нужен
 ```
 
-- Список per-OS → файлы из корня шарда (глобы). Явно указанный файл не
-  найден → `Error` на install (ошибка автора).
-- Авто (Windows): link-time DLL, которую crystal `copy_dlls` положил в
-  staging рядом с exe и которой нет в `ship` → добавляется, печатается
-  `ship (auto): sqlite3.dll`. С §1 тривиально — staging чистый.
+- Список per-OS — записи трёх видов: путь (`ext/foo.dll`, файл шарда,
+  нет — ошибка автора), **имя** (`sqlite3.dll` — требование: файл обязан
+  оказаться рядом, его даёт `copy_dlls` или prebuilt-архив; carat
+  проверяет ДО укладки — нет → Error, архив без него → откат на сборку),
+  глоб (`ext/*gigastt_ffi*`, опционально).
+- Авто (Windows): link-time DLL, которые crystal `copy_dlls` положил в
+  staging рядом с exe, уходят в ship; необъявленные тоже. С §1
+  тривиально — staging чистый.
 - Запись в PATH:
   - **Unix**: symlink `carat/bin/<name>` → `../shards/<shard>/bin/<name>`;
     при source-сборке carat добавляет `-Wl,-rpath,$ORIGIN` в link_flags —

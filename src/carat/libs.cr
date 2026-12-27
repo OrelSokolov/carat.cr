@@ -30,27 +30,63 @@ module Carat
     # shard.yml
     # ------------------------------------------------------------------
 
-    # Есть ли у бинарника ship-файлы под эту ОС — решает раскладку.
+    # Есть ли у бинарника ship-записи под эту ОС — решает раскладку.
     def self.shipped?(spec : ShardMeta::BinarySpec, os : String = Carat.os_family) : Bool
-      !Carat.select_flag_list(spec.libs.try(&.ship), os).empty?
+      !ship_list(spec, os).empty?
     end
 
-    # Файлы `ship:` под текущую ОС: пути от корня шарда, глобы раскрыты.
-    # Явно указанный файл не найден — ошибка автора, install падает.
+    # Записи `ship:` под текущую ОС — три вида:
+    #   ext/foo.dll   путь  — файл шарда, копируется рядом с бинарником;
+    #                       отсутствует — ошибка автора, install падает
+    #   ext/*foo*     глоб  — файлы шарда, может не совпасть ничего
+    #                       (опциональная библиотека)
+    #   sqlite3.dll   имя   — ТРЕБОВАНИЕ: файл обязан оказаться рядом с
+    #                       бинарником. Его производит не шард, а сборка
+    #                       (crystal copy_dlls на Windows) или prebuilt-архив;
+    #                       carat проверяет это после укладки (requirements).
+    def self.ship_list(spec : ShardMeta::BinarySpec, os : String = Carat.os_family) : Array(String)
+      Carat.select_flag_list(spec.libs.try(&.ship), os)
+    end
+
+    # Запись только именем (без пути и глоба) — требование к результату
+    # сборки, а не файл шарда.
+    def self.requirement?(entry : String) : Bool
+      !entry.includes?('/') && !entry.includes?('*') && !entry.includes?('?')
+    end
+
+    # Файлы шарда из `ship:` (путь/глоб) под текущую ОС: абсолютные пути от
+    # корня шарда, глобы раскрыты. Явно указанный файл не найден — ошибка
+    # автора, install падает. Записи-требования (имя) здесь не участвуют —
+    # их проверяет requirements после сборки.
     def self.ship_files(spec : ShardMeta::BinarySpec, dir : String,
                         os : String = Carat.os_family) : Array(String)
       files = [] of String
-      Carat.select_flag_list(spec.libs.try(&.ship), os).each do |rel|
-        path = File.join(dir, rel)
-        if rel.includes?('*') || rel.includes?('?')
+      ship_list(spec, os).each do |entry|
+        next if requirement?(entry)
+        path = File.join(dir, entry)
+        if entry.includes?('*') || entry.includes?('?')
           files.concat(Dir.glob(path).select { |p| File.file?(p) }.sort)
         elsif File.file?(path)
           files << path
         else
-          raise Error.new("#{spec.name}: libs.ship file not found: #{rel}")
+          raise Error.new("#{spec.name}: libs.ship file not found: #{entry}")
         end
       end
       files
+    end
+
+    # Имена, которые обязаны лежать рядом с бинарником после установки:
+    # basename каждой неглобовой записи ship (и путей, и требований).
+    def self.requirements(spec : ShardMeta::BinarySpec, os : String = Carat.os_family) : Array(String)
+      ship_list(spec, os).reject { |e| e.includes?('*') || e.includes?('?') }.map { |e| File.basename(e) }
+    end
+
+    # Отсутствующие среди companions требования — проверка ДО укладки:
+    # неудовлетворённое объявление не должно трогать каталог назначения.
+    def self.unmet(spec : ShardMeta::BinarySpec, companions : Array(String),
+                   os : String = Carat.os_family) : Array(String)
+      provided = companions.map { |c| File.basename(c).downcase }
+      requirements(spec, os).reject { |n| provided.includes?(n.downcase) }
     end
 
     # Имя файла — динамическая библиотека (любой платформы).
@@ -148,6 +184,15 @@ module Carat
                    out_dir : String, shard_bin_dir : String?, warn_overwrite : Bool,
                    isolated : Bool = shipped?(spec)) : String
       dest = shard_bin_dir && isolated ? shard_bin_dir : out_dir
+      # Рассинхрон объявления и результата не молчит: каждое требование
+      # (запись ship именем, например sqlite3.dll) обязано быть среди
+      # компаньонов — его производит copy_dlls или release-архив.
+      missing = unmet(spec, companions)
+      unless missing.empty?
+        raise Error.new("#{spec.name}: libs.ship requires #{missing.join(", ")} next to the binary," \
+                        " but nothing provided it — crystal's copy_dlls (link-time DLL) or the" \
+                        " release archive must (shard.yml: binaries.#{spec.name}.libs.ship)")
+      end
       Dir.mkdir_p(dest)
       target = File.join(dest, Carat.bin_artifact_name(spec.name))
       link = File.join(out_dir, Carat.bin_artifact_name(spec.name))
@@ -168,8 +213,9 @@ module Carat
     end
 
     # Windows: link-time DLL, которые crystal (copy_dlls) положил рядом с
-    # exe в staging — тоже ship, без объявления. dlopen-библиотеки так не
-    # появляются: их автор перечисляет явно.
+    # exe в staging — тоже ship: и записанные именем-требованием
+    # (sqlite3.dll), и необъявленные. dlopen-библиотеки так не появляются:
+    # их автор перечисляет путём из шарда.
     {% if flag?(:windows) %}
       def self.auto_dlls(staging : String, declared : Array(String)) : Array(String)
         have = declared.map { |p| File.basename(p).downcase }

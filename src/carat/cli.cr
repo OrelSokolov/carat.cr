@@ -150,13 +150,16 @@ module Carat
     Dynamic libraries (`libs:` in binaries:):
       system:  libraries that must already exist on the host — checked
                before anything is built; missing → carat refuses to install
-      ship:    files of the shard copied NEXT TO the binary. The binary moves
+      ship:    files copied NEXT TO the binary. Entries: a path in the shard
+               (ext/foo.dll, missing = install error), a bare name (sqlite3.dll)
+               = requirement verified after the build — copy_dlls or the release
+               archive must provide it, or a glob (optional). The binary moves
                to ~/.carat/shards/<name>/bin/ with them (Windows: the exe
                directory is the first DLL search path; Unix: an rpath to the
                executable's directory is added). Example:
                  libs:
                    system: { linux: [libsqlite3.so.0], darwin: [libsqlite3.dylib] }
-                   ship:   { windows: [ext/sqlite3.dll], "*": [ext/libfoo.so] }
+                   ship:   { windows: [ext/foo.dll, sqlite3.dll, ext/*opt*] }
 
     Desktop apps (GUI):
       A binary with a `launchers:` mapping in shard.yml gets desktop

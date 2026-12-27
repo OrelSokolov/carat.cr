@@ -360,10 +360,24 @@ binaries:
       system:                        # must already exist on the host — checked BEFORE the build
         linux:  [libsqlite3.so.0]    # the name the binary will ask the loader for (soname)
         darwin: [libsqlite3.dylib]   # a bare name gets the platform prefix: sqlite3 -> libsqlite3.dylib
-      ship:                          # files of the shard, copied NEXT TO the binary
-        windows: [ext/sqlite3.dll, ext/kodkod_rec.dll, ext/gigastt_ffi.dll]
+      ship:                          # files copied NEXT TO the binary — three kinds of entries:
+        windows: [ext/kodkod_rec.dll, sqlite3.dll, ext/*gigastt_ffi*]
         "*":     [ext/libkodkod_rec.so]
 ```
+
+A `ship:` entry is one of three things:
+
+- a **path** (`ext/kodkod_rec.dll`) — a file of the shard, copied next to
+  the binary. Missing → the install fails (author error).
+- a **name** (`sqlite3.dll`) — a *requirement*: the file must end up next
+  to the binary, and something other than the shard provides it — Crystal's
+  `copy_dlls` for a link-time DLL, or a prebuilt release archive. carat
+  verifies this **before** placing anything: nothing provided it → the
+  install fails with `libs.ship requires sqlite3.dll next to the binary`;
+  a prebuilt archive lacking it is rejected and carat builds from source.
+  A declaration and reality never drift silently.
+- a **glob** (`ext/*gigastt_ffi*`) — optional: whatever matches is shipped,
+  nothing matching is fine.
 
 | `libs:`               | Binary lives in                 | PATH entry                                        |
 | --------------------- | ------------------------------- | ------------------------------------------------- |
@@ -375,11 +389,11 @@ binaries:
   anything is compiled. A missing one is a hard error with the loader's
   own explanation — carat refuses to install a package that cannot start:
   `kodkod: binary kodkod requires system library sqlite3.dll — install it first`.
-- **`ship:`** files are resolved from the shard root (globs allowed; a
-  missing explicit file is an author error and fails the install) and
-  placed next to the executable. On Windows, link-time DLLs that Crystal
-  copied next to the exe during the build are shipped automatically
-  (`ship (auto): sqlite3.dll`). The binary moves to its own shard directory
+- **`ship:`** files are placed next to the executable. On Windows,
+  link-time DLLs that Crystal copied next to the exe during the build are
+  shipped automatically (`ship (auto): sqlite3.dll`) — declare them by
+  name anyway, so a build that stops producing them fails loudly. The
+  binary moves to its own shard directory
   so DLLs of different shards never collide by name in `~/.carat/bin`.
   Windows has no rpath — but the executable's directory is the **first**
   DLL search path, so the app needs to know nothing about carat. On

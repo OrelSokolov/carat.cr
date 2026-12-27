@@ -150,20 +150,25 @@ module Carat
         end
         unless Carat.shell.run("powershell", ["-NoProfile", "-Command", stmts], nil)
           Carat.warning("WARNING: could not create shortcuts for #{name} (#{created.join(", ")}) — create them manually")
+          # Ничего не создано — не отдавать пути в manifest/лог как созданные.
+          created.clear
         end
         created
       end
 
-      # PS-фрагмент одного ярлыка: path — уже PS-строка или выражение.
+      # PS-фрагмент одного ярлыка: path — PS-выражение (строковый литерал
+      # через ps_quote — кавычки обязательны — или вызов вида Join-Path),
+      # target — литерал ps_quote.
       # Строки вместо heredoc: heredoc внутри макро-ветки компилятор не
       # разворачивает (unexpected token <<).
       private def self.shortcut_ps(path : String, target : String, icon : String?,
                                    arguments : String? = nil) : String
-        icon_stmt = icon.try { |i| "$s.IconLocation = '#{ps_quote(i)},0';" } || ""
+        icon_stmt = icon.try { |i| "$s.IconLocation = #{ps_quote("#{i},0")};" } || ""
+        # Аргументы — только "'" → "''": ps_quote ломал бы "/" в значениях.
         args_stmt = arguments.try { |a| "$s.Arguments = '#{a.gsub('\'', "''")}';" } || ""
         [
           "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(#{path});",
-          "$s.TargetPath = '#{target}';",
+          "$s.TargetPath = #{target};",
           args_stmt,
           icon_stmt,
           "$s.Save();",
@@ -171,8 +176,11 @@ module Carat
         ].reject(&.empty?).join("\n")
       end
 
+      # PS-строковый литерал: одинарные кавычки, '/' → '\', "'" → "''".
+      # Путь без кавычек — ParserError на любом пробеле ("Start Menu"),
+      # и весь -Command-скрипт (оба ярлыка) падает целиком.
       private def self.ps_quote(s : String) : String
-        s.gsub("/", "\\").gsub('\'', "''")
+        "'#{s.gsub("/", "\\").gsub('\'', "''")}'"
       end
 
       # Аргументы запуска (launchers:args) для Arguments ярлыка: токены

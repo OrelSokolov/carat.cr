@@ -1,0 +1,73 @@
+# CI: compile check (crystal build) on every supported platform
+# (ubuntu / macos / windows) + a format check. The repo has no spec/
+# suite yet — the build and a --version smoke test are the gate; a
+# `crystal spec` cell can be added once spec/ exists.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: crystal build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+
+      - name: Install shards deps
+        run: shards install
+        shell: bash
+
+      - name: Build binary
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then bin=carat.exe; else bin=carat; fi
+          crystal build --no-color src/carat.cr -o "$bin"
+
+      - name: Verify artifact (ELF / Mach-O / PE magic bytes)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            file=carat.exe; sig="4d 5a"          # PE: MZ
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            file=carat;     sig="cf fa ed fe"    # Mach-O 64
+          else
+            file=carat;     sig="7f 45 4c 46"    # ELF
+          fi
+          head -c 4 "$file" | od -An -tx1 | grep -q "$sig"
+
+      - name: Smoke test (--version)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then bin=./carat.exe; else bin=./carat; fi
+          "$bin" --version
+
+  format:
+    name: crystal tool --format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: latest
+
+      - name: Install shards deps
+        run: shards install
+
+      - name: Format check (no diff allowed)
+        run: |
+          crystal tool --format
+          git diff --exit-code

@@ -1,12 +1,13 @@
-# Release: prebuilt Linux binaries as GitHub release assets, named by the
-# carat convention {name}-{version}-{os}-{arch}.tar.gz — `carat install
+# Release: prebuilt binaries for all three platforms as GitHub release
+# assets, named by the carat convention
+# {name}-{version}-{os}-{arch}.tar.gz | .zip — `carat install
 # OrelSokolov/carat.cr` (and `carat self`) then downloads the binary
 # instead of compiling. A {asset}.sha256 sidecar ships next to every
 # archive; carat verifies it before install.
 #
-# Linux only for now; macOS/Windows cells of the matrix can be added the
-# same way. ubuntu-22.04 keeps the glibc baseline low — glibc is
+# ubuntu-22.04 keeps the glibc baseline low — glibc is
 # forward-compatible, so the binary runs on newer distros too.
+# macos-latest is an arm64 runner → macos-arm64.
 
 name: release
 
@@ -18,8 +19,15 @@ permissions:
   contents: write # softprops/action-gh-release uploads release assets
 
 jobs:
-  linux:
-    runs-on: ubuntu-22.04
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04,   target: linux-x86_64 }
+          - { os: macos-latest,   target: macos-arm64 }
+          - { os: windows-latest, target: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -27,24 +35,48 @@ jobs:
 
       - name: Install shards deps
         run: shards install
+        shell: bash
 
       - name: Build release binary
-        run: crystal build --release --no-color src/carat.cr -o carat
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then bin=carat.exe; else bin=carat; fi
+          crystal build --release --no-color src/carat.cr -o "$bin"
 
-      - name: Verify artifact (ELF magic bytes)
-        run: head -c 4 carat | od -An -tx1 | grep -q '7f 45 4c 46'
+      - name: Verify artifact (ELF / Mach-O / PE magic bytes)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            file=carat.exe; sig="4d 5a"          # PE: MZ
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            file=carat;     sig="cf fa ed fe"    # Mach-O 64
+          else
+            file=carat;     sig="7f 45 4c 46"    # ELF
+          fi
+          head -c 4 "$file" | od -An -tx1 | grep -q "$sig"
 
       - name: Pack asset + sha256 sidecar
+        shell: bash
         run: |
           # version from shard.yml (not the v-prefixed tag) — canonical
-          # convention name, matched by carat's rule 1
+          # convention name, matched by carat's asset matching
           version="$(grep -E '^version:' shard.yml | head -1 | awk '{print $2}')"
-          asset="carat-${version}-linux-x86_64.tar.gz"
-          tar czf "$asset" carat
+          asset="carat-${version}-${{ matrix.target }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            asset="$asset.zip"
+            powershell -NoProfile -Command \
+              "Compress-Archive -Path carat.exe -DestinationPath '$asset' -Force"
+          else
+            asset="$asset.tar.gz"
+            tar czf "$asset" carat
+          fi
+          # sha256sum ships with Git Bash on the Windows runner too
           sha256sum "$asset" > "${asset}.sha256"
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            carat-*-linux-x86_64.tar.gz
-            carat-*-linux-x86_64.tar.gz.sha256
+            carat-*.tar.gz
+            carat-*.tar.gz.sha256
+            carat-*.zip
+            carat-*.zip.sha256

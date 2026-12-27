@@ -1,5 +1,14 @@
 <p align="center">
   <img src="logo.png" width="180" alt="carat logo — a faceted diamond" />
+  <br>
+  <a href="https://github.com/OrelSokolov/carat.cr/actions/workflows/ci.yml">
+    <img src="https://github.com/OrelSokolov/carat.cr/actions/workflows/ci.yml/badge.svg"
+         alt="CI: crystal build on Linux / macOS / Windows + format check" />
+  </a>
+  <a href="https://github.com/OrelSokolov/carat.cr/actions/workflows/release.yml">
+    <img src="https://github.com/OrelSokolov/carat.cr/actions/workflows/release.yml/badge.svg"
+         alt="Release: prebuilt Linux / macOS / Windows binaries" />
+  </a>
 </p>
 
 # Carat - Painless software distribution for Crystal shards

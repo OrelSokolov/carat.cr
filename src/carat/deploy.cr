@@ -98,7 +98,7 @@ module Carat
         Carat.install_dependencies(meta, @project)
         built = Carat.build_binaries(meta, @project, staging, warn_overwrite: false, version: identity)
         built.each { |bin| ensure_linux_elf(bin) }
-        activate(staging, built, ds, identity)
+        activate(staging, ds, identity)
       ensure
         FileUtils.rm_rf(staging)
         if clone = @clone
@@ -243,8 +243,8 @@ module Carat
     # Приём локальной сборки: scp в /tmp (не-root в /opt писать не может),
     # затем один удалённый скрипт: mv бинарников в релиз, юниты (только
     # изменившиеся), атомарный переключатель current, enable + restart.
-    private def activate(local : String, built : Array(String),
-                         ds : Array(ShardMeta::BinarySpec), identity : String) : Nil
+    # В релиз уходит весь staging: exe + libs.ship рядом (rpath $ORIGIN).
+    private def activate(local : String, ds : Array(ShardMeta::BinarySpec), identity : String) : Nil
       release = File.join(deploy_path, "releases", identity)
       remote_tmp = "/tmp/carat-#{meta.name}-#{Random::Secure.hex(4)}"
 
@@ -254,7 +254,9 @@ module Carat
         File.write(File.join(local, "#{spec.name}.service"), content)
       end
 
-      files = built.map { |b| File.basename(b) } + units.map { |spec, _| "#{spec.name}.service" }
+      # Всё, что собрало build_binaries (exe + компаньоны), минус юниты
+      payload = Dir.children(local).reject { |f| f.ends_with?(".service") }.sort
+      files = payload + units.map { |spec, _| "#{spec.name}.service" }
       # Staging — от имени логин-юзера (как у capistrano: загрузка всегда в
       # user-writable место; /tmp таковым является без sudo). sudo для mkdir
       # сделал бы каталог root-овым и scp от логин-юзера упал бы с
@@ -272,8 +274,7 @@ module Carat
       script = String.build do |s|
         s << "set -e\n"
         s << "mkdir -p #{sh(release)}\n"
-        built.each do |b|
-          n = File.basename(b)
+        payload.each do |n|
           s << "mv #{sh(File.join(remote_tmp, n))} #{sh(File.join(release, n))}" \
              << " && chmod +x #{sh(File.join(release, n))}\n"
         end

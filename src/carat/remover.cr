@@ -1,6 +1,7 @@
 # carat user|system remove: удаление глобальной установки, зеркальное
-# установке — бинарники, примеры, GUI-приложения с лаунчерами (manifest),
-# стор исходников и current-указатель.
+# установке — бинарники (в т.ч. symlink'ы и каталог шарда с libs.ship,
+# на Windows — его PATH-запись), примеры, GUI-приложения с лаунчерами
+# (manifest), стор исходников и current-указатель.
 
 module Carat
   # ------------------------------------------------------------------
@@ -36,8 +37,13 @@ module Carat
       removed = [] of String
       if Dir.exists?(store)
         meta = ShardMeta.from_file(File.join(store, "shard.yml"))
-        removed.concat(remove_binaries(meta, bin_dir))
+        lib_dir = @system ? Paths.system_shard_bin_dir(@name) : Paths.shard_bin_dir(@name)
+        removed.concat(remove_binaries(meta, bin_dir, lib_dir))
         removed.concat(remove_apps(meta))
+        # каталог шарда с libs.ship (в --system он вне shards/<name>/) и
+        # его PATH-запись на Windows
+        Libs.remove(lib_dir, machine: @system)
+        removed << lib_dir
       else
         Carat.warning("WARNING: source store not found: #{store} — removing the pointer only")
       end
@@ -48,16 +54,22 @@ module Carat
       removed.each { |path| puts "  deleted #{path}" }
     end
 
-    private def remove_binaries(meta : ShardMeta, bin_dir : String) : Array(String)
+    # Бинарник может лежать в обоих каталогах: symlink в bin_dir (Unix) и
+    # реальный файл в каталоге шарда (libs.ship). Удаляем всё, что нашли.
+    private def remove_binaries(meta : ShardMeta, bin_dir : String, lib_dir : String) : Array(String)
       removed = [] of String
       other_scope = @system ? "user" : "system"
       (meta.binaries.specs + meta.examples.specs).each do |spec|
-        path = File.join(bin_dir, Carat.bin_artifact_name(spec.name))
-        if File.exists?(path)
+        name = Carat.bin_artifact_name(spec.name)
+        found = [File.join(bin_dir, name), File.join(lib_dir, name)].select do |path|
+          File.exists?(path) || File.symlink?(path)
+        end
+        if found.empty?
+          Carat.warning("WARNING: #{File.join(bin_dir, name)} not found — maybe installed with --system? (try: carat #{other_scope} remove #{@name})")
+        end
+        found.each do |path|
           File.delete(path)
           removed << path
-        else
-          Carat.warning("WARNING: #{path} not found — maybe installed with --system? (try: carat #{other_scope} remove #{@name})")
         end
       end
       removed

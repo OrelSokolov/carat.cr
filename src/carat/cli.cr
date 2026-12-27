@@ -137,12 +137,26 @@ module Carat
       ~/.carat/bin/                  global binaries (only entry points)
       ~/.carat/examples/             global example binaries (--with-examples)
       ~/.carat/apps/<name>/          GUI apps (app: binaries + icons)
+      ~/.carat/shards/<name>/bin/    binaries with libs.ship: exe + libraries
+                                     together (symlink in ~/.carat/bin on Unix,
+                                     the dir on PATH on Windows)
       ~/.carat/shards/<name>/<identity>/  global source store, per installed version
                             (tag: 1.2.3; HEAD: 1.2.3+git.commit.a1b2c3d4e5)
       ~/.carat/shards/<name>/current installed identity pointer (see above)
       ~/.carat/logs/carat.log        install/overwrite/update audit log
       ./.carat/bin/                  project binaries
       ./.carat/examples/             project example binaries (--with-examples)
+
+    Dynamic libraries (`libs:` in binaries:):
+      system:  libraries that must already exist on the host — checked
+               before anything is built; missing → carat refuses to install
+      ship:    files of the shard copied NEXT TO the binary. The binary moves
+               to ~/.carat/shards/<name>/bin/ with them (Windows: the exe
+               directory is the first DLL search path; Unix: an rpath to the
+               executable's directory is added). Example:
+                 libs:
+                   system: { linux: [libsqlite3.so.0], darwin: [libsqlite3.dylib] }
+                   ship:   { windows: [ext/sqlite3.dll], "*": [ext/libfoo.so] }
 
     Desktop apps (GUI):
       A binary with a `launchers:` mapping in shard.yml gets desktop

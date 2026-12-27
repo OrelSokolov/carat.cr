@@ -42,6 +42,9 @@ module Carat
         return
       end
       bin_dir = Paths.project_bin
+      # ./.carat/bin принадлежит одному проекту — libs.ship ложится рядом
+      # с бинарником прямо туда, отдельный каталог не нужен (shard_bin_dir nil)
+      Processes.guard(meta, bin_dir, nil)
       built = Carat.build_binaries(meta, Dir.current, bin_dir, @release, warn_overwrite: false,
         version: meta.version)
       Carat.logger.log("project #{@shards_command} #{meta.name} #{meta.version} -> #{bin_dir} (#{built.map { |p| File.basename(p) }.join(", ")})")

@@ -40,6 +40,23 @@ module Carat
       File.join(shards_dir, name, version)
     end
 
+    # Каталог бинарников с libs.ship: exe + библиотеки вместе, отдельный
+    # от carat/bin (никаких DLL в PATH-каталоге). Стабильный — не по
+    # версии, поэтому symlink/PATH-запись переживают update.
+    def self.shard_bin_dir(name : String) : String
+      File.join(shards_dir, name, "bin")
+    end
+
+    # То же для --system: Unix — /usr/local/lib/carat/<name>/bin,
+    # Windows — %ProgramFiles%\carat\shards\<name>\bin.
+    def self.system_shard_bin_dir(name : String) : String
+      {% if flag?(:windows) %}
+        File.join(File.dirname(system_bin_dir), "shards", name, "bin")
+      {% else %}
+        File.join("/usr/local/lib", "carat", name, "bin")
+      {% end %}
+    end
+
     def self.current_pointer(name : String) : String
       File.join(shards_dir, name, "current")
     end

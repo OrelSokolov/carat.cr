@@ -90,6 +90,7 @@ module Carat
       meta, staged, identity, tag = stage(source)
       previous = installed_version(meta.name)
       store = promote(meta, staged, identity)
+      prepare_runtime(meta, bin_dir)
       Carat.install_dependencies(meta, store)
       build_all(meta, store, bin_dir, source, tag, identity)
       File.write(Paths.current_pointer(meta.name), identity)
@@ -130,6 +131,7 @@ module Carat
       end
       puts "Updating #{meta.name} #{installed} -> #{identity}"
       store = promote(meta, staged, identity)
+      prepare_runtime(meta, bin_dir)
       Carat.install_dependencies(meta, store)
       build_all(meta, store, bin_dir, source, tag, identity)
       File.write(Paths.current_pointer(meta.name), identity)
@@ -140,6 +142,20 @@ module Carat
       else
         puts "Updated #{meta.name} #{identity} -> #{bin_dir}"
       end
+    end
+
+    # До зависимостей и сборки (fail fast, как check_writable_dir):
+    # системные библиотеки из libs.system должны грузиться, запущенные
+    # бинарники шарда — быть закрыты (молчаливый kill недопустим: редактор
+    # с несохранёнными буферами).
+    private def prepare_runtime(meta : ShardMeta, bin_dir : String) : Nil
+      Libs.check_system(meta)
+      Processes.guard(meta, bin_dir, shard_bin_dir(meta))
+    end
+
+    # Каталог шарда для бинарников с libs.ship; nil в only-режиме не нужен.
+    private def shard_bin_dir(meta : ShardMeta) : String
+      @system ? Paths.system_shard_bin_dir(meta.name) : Paths.shard_bin_dir(meta.name)
     end
 
     # Сборка бинарников (и примеров); в режиме only — пропускается, ставятся
@@ -153,19 +169,21 @@ module Carat
                           source : Source, tag : String?, identity : String) : Nil
       return if @only_shards
       build_version = tag || identity
+      lib_dir = shard_bin_dir(meta)
       prebuilt = false
       if @release && !@force_build && tag &&
          (gh = Prebuilt.github_repo(source.location)) &&
-         Prebuilt.install(meta, gh[0], gh[1], tag, bin_dir)
+         Prebuilt.install(meta, gh[0], gh[1], tag, bin_dir, lib_dir)
         prebuilt = true
       end
       unless prebuilt
-        Carat.build_binaries(meta, store, bin_dir, @release, version: build_version)
+        Carat.build_binaries(meta, store, bin_dir, @release, version: build_version,
+          shard_bin_dir: lib_dir)
       end
-      build_examples(meta, store, build_version)
-      # GUI-приложения (`app:`) переезжают из bin_dir в ~/.carat/apps/<name>/
-      # и получают иконку + нативный лаунчер.
-      Apps.install(meta, store, bin_dir)
+      build_examples(meta, store, build_version, lib_dir)
+      Libs.finalize(meta, lib_dir, machine: @system)
+      # GUI-приложения (`launchers:`) получают иконку + нативный лаунчер.
+      Apps.install(meta, store, bin_dir, lib_dir)
     end
 
     # Каталог назначения: --system кладёт бинарники системно; стор версий и
@@ -179,22 +197,9 @@ module Carat
     # Windows + --system: каталог установки нужно добавить в системный
     # (Machine) PATH — как rake install, но на уровне машины. Идемпотентно;
     # неудача не фатальна (бинарники уже установлены).
-    # PS-скрипт собирается из строк: heredoc внутри {% if %}-ветки не
-    # разворачивается компилятором (unexpected token <<).
     {% if flag?(:windows) %}
       private def after_system_install(bin_dir : String) : Nil
-        return unless @system
-        script = [
-          "$bin = '#{bin_dir.gsub("/", "\\")}'",
-          "$path = [Environment]::GetEnvironmentVariable('Path', 'Machine')",
-          "if (-not (($path -split ';') -contains $bin)) {",
-          "  [Environment]::SetEnvironmentVariable('Path', ($path + ';' + $bin), 'Machine')",
-          %(  Write-Output "PATH: added $bin to the system PATH"),
-          "}",
-        ].join("\n")
-        unless Carat.shell.run("powershell", ["-NoProfile", "-Command", script], nil)
-          Carat.warning("WARNING: could not add #{bin_dir} to the system PATH — add it manually")
-        end
+        Libs.register_path(bin_dir, machine: true) if @system
       end
     {% else %}
       private def after_system_install(bin_dir : String) : Nil
@@ -203,13 +208,15 @@ module Carat
 
     # --with-examples: build the optional examples: section too, into
     # ~/.carat/examples (separate from the PATH-facing bin dir).
-    private def build_examples(meta : ShardMeta, store : String, version : String) : Nil
+    private def build_examples(meta : ShardMeta, store : String, version : String,
+                               shard_bin_dir : String) : Nil
       return unless @with_examples
       if meta.examples.empty?
         puts "#{meta.name}: no examples: entry in shard.yml, skipping examples"
         return
       end
-      built = Carat.build_examples(meta, store, Paths.examples_dir, version: version)
+      built = Carat.build_examples(meta, store, Paths.examples_dir, version: version,
+        shard_bin_dir: shard_bin_dir)
       Carat.logger.log("examples #{meta.name} #{meta.version} -> #{Paths.examples_dir} (#{built.map { |p| File.basename(p) }.join(", ")})")
       puts "Examples -> #{Paths.examples_dir}"
     end

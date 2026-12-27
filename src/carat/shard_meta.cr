@@ -22,6 +22,9 @@ module Carat
     #         "*": [-Llib]
     #         linux: [lib/libfoo.a]
     #         windows: [/LIBPATH:lib]
+    #       libs:                       # dynamic libraries (see LibsSpec)
+    #         system: { linux: [libsqlite3.so.0] }   # must exist on the host
+    #         ship:   { windows: [ext/sqlite3.dll] } # shipped beside the binary
     # `launchers:` бинарника — как он доставляется пользователю:
     #   terminal: true   (дефолт, фактически всегда) — бинарник в
     #                    ~/.carat/bin на PATH, обычная carat-установка
@@ -72,6 +75,21 @@ module Carat
       end
     end
 
+    # `libs:` бинарника — его динамические библиотеки, двумя видами (см.
+    # Libs): system — уже должна стоять в системе, carat проверяет до
+    # установки; ship — файлы шарда, carat кладёт их рядом с бинарником в
+    # собственный каталог шарда. Оба — per-OS селекторы, как flags:.
+    #   libs:
+    #     system: { linux: [libsqlite3.so.0], darwin: [libsqlite3.2.dylib] }
+    #     ship:   { windows: [ext/sqlite3.dll], "*": [ext/libfoo.so] }
+    struct LibsSpec
+      getter system : YAML::Any?
+      getter ship : YAML::Any?
+
+      def initialize(@system : YAML::Any? = nil, @ship : YAML::Any? = nil)
+      end
+    end
+
     class BinarySpec
       getter name : String
       getter main : String
@@ -82,11 +100,12 @@ module Carat
       getter link_flags : YAML::Any?
       getter launchers : Launchers
       getter daemon : DaemonSpec?
+      getter libs : LibsSpec?
 
       def initialize(@name : String, @main : String, @prebuild : YAML::Any?,
                      @flags : YAML::Any?, @link_flags : YAML::Any?,
                      @launchers : Launchers = Launchers.new,
-                     @daemon : DaemonSpec? = nil)
+                     @daemon : DaemonSpec? = nil, @libs : LibsSpec? = nil)
       end
     end
 
@@ -174,12 +193,14 @@ module Carat
           next if {"all", "each"}.includes?(name.as_s)
           e_pb, e_flags, e_link = each_spec.try(&.prebuild), each_spec.try(&.flags), each_spec.try(&.link_flags)
           a_flags, a_link = all_spec.try(&.flags), all_spec.try(&.link_flags)
+          e_libs, a_libs = each_spec.try(&.libs), all_spec.try(&.libs)
           case spec.raw
           when String
-            specs << BinarySpec.new(name.as_s, spec.as_s, e_pb, e_flags || a_flags, e_link || a_link)
+            specs << BinarySpec.new(name.as_s, spec.as_s, e_pb, e_flags || a_flags, e_link || a_link,
+              libs: e_libs || a_libs)
           when Nil
             specs << BinarySpec.new(name.as_s, File.join("src", "#{name.as_s}.cr"),
-              e_pb, e_flags || a_flags, e_link || a_link)
+              e_pb, e_flags || a_flags, e_link || a_link, libs: e_libs || a_libs)
           when Hash
             main = spec["main"]?.try(&.as_s?) || File.join("src", "#{name}.cr")
             prebuild = spec["prebuild"]? || e_pb
@@ -195,11 +216,19 @@ module Carat
             end
             specs << BinarySpec.new(name.as_s, main, prebuild,
               spec["flags"]? || e_flags || a_flags, spec["link_flags"]? || e_link || a_link,
-              launchers, parse_daemon(spec))
+              launchers, parse_daemon(spec), parse_libs(spec["libs"]?) || e_libs || a_libs)
           end
         end
       end
       Section.new(specs, all_spec, each_spec)
+    end
+
+    # `libs:` — mapping с ключами system/ship (каждый — список или per-OS
+    # селектор); не-mapping игнорируется.
+    private def self.parse_libs(node : YAML::Any?) : LibsSpec?
+      h = node.try(&.as_h?)
+      return nil unless h
+      LibsSpec.new(h["system"]?, h["ship"]?)
     end
 
     # launchers:-флаг: bool или дефолт (не-bool значение игнорируется).
@@ -242,7 +271,7 @@ module Carat
       end
     end
 
-    # The reserved `all:`/`each:` key: prebuild/flags/link_flags without
+    # The reserved `all:`/`each:` key: prebuild/flags/link_flags/libs without
     # main (nil if absent or not a mapping).
     private def self.shared_spec(node : YAML::Any, key : String) : BinarySpec?
       raw = node.as_h[key]?
@@ -251,7 +280,8 @@ module Carat
       return nil unless spec
       BinarySpec.new(key, "",
         spec["prebuild"]?,
-        spec["flags"]?, spec["link_flags"]?)
+        spec["flags"]?, spec["link_flags"]?,
+        libs: parse_libs(spec["libs"]?))
     end
   end
 end

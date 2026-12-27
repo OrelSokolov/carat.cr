@@ -31,13 +31,16 @@ module Carat
 
     # Все бинарники с desktop-интеграцией (`launchers:`) шарда: иконка,
     # при необходимости переезд бинарника с PATH в app-каталог, нативные
-    # лаунчеры (menu/desktop). Вызывается после сборки (глобальная установка).
-    def self.install(meta : ShardMeta, store : String, bin_dir : String) : Nil
+    # лаунчеры (menu/desktop). Вызывается после сборки (глобальная
+    # установка). shard_bin_dir — каталог шарда для бинарников с libs.ship
+    # (см. Libs.binary_path): лаунчеры ссылаются на реальный exe.
+    def self.install(meta : ShardMeta, store : String, bin_dir : String,
+                     shard_bin_dir : String? = nil) : Nil
       app_specs = meta.binaries.specs.select(&.launchers.app_integration?)
       return if app_specs.empty?
       icon = resolve_icon(meta, store)
       app_specs.each do |spec|
-        install_one(meta, spec, icon, bin_dir)
+        install_one(meta, spec, icon, bin_dir, shard_bin_dir)
       end
     end
 
@@ -56,10 +59,11 @@ module Carat
     end
 
     private def self.install_one(meta : ShardMeta, spec : ShardMeta::BinarySpec,
-                                 icon : {String, String}?, bin_dir : String) : Nil
+                                 icon : {String, String}?, bin_dir : String,
+                                 shard_bin_dir : String?) : Nil
       name = spec.name
-      src_bin = File.join(bin_dir, Carat.bin_artifact_name(name))
-      raise Error.new("#{meta.name}: app binary #{name} not found in #{bin_dir}") unless File.exists?(src_bin)
+      src_bin = Libs.binary_path(spec, bin_dir, shard_bin_dir)
+      raise Error.new("#{meta.name}: app binary #{name} not found (#{bin_dir} / #{shard_bin_dir})") unless File.exists?(src_bin)
       l = spec.launchers
       unless icon
         if l.menu? || l.desktop?
@@ -72,12 +76,17 @@ module Carat
       Dir.mkdir_p(app_dir)
       icon_file = icon.try { |src, mime| install_icon(name, src, mime, app_dir) }
 
-      # terminal: false — бинарник уходит с PATH в собственный app-каталог
+      # terminal: false — бинарник уходит с PATH в собственный app-каталог;
+      # библиотеки (libs.ship) — копией рядом: каталог шарда остаётся
+      # цельным для остальных бинарников, а rpath ($ORIGIN) ведёт сюда же.
       app_bin = src_bin
       unless l.terminal?
         Dir.mkdir_p(File.join(app_dir, "bin"))
         app_bin = File.join(app_dir, "bin", Carat.bin_artifact_name(name))
         move_binary(src_bin, app_bin)
+        Libs.copy_companions(src_bin, app_bin)
+        link = File.join(bin_dir, Carat.bin_artifact_name(name))
+        File.delete(link) if File.symlink?(link)
       end
 
       created = deploy_launchers(name, app_bin, icon_file, app_dir, l)
@@ -137,7 +146,7 @@ module Carat
         created = [] of String
         if l.menu?
           lnk = File.join(menu, "Microsoft", "Windows", "Start Menu", "Programs", "#{name}.lnk")
-          stmts += shortcut_ps(ps_quote(lnk), ps_quote(app_bin), icon, arguments_ps(l))
+          stmts += shortcut_ps(ps_quote(lnk), ps_quote(app_bin), ps_quote(File.dirname(app_bin)), icon, arguments_ps(l))
           created << lnk
         end
         if l.desktop?
@@ -145,7 +154,7 @@ module Carat
           # путь собирается в PS: Join-Path (GetFolderPath 'Desktop') name.lnk
           stmts += shortcut_ps(
             "(Join-Path ([Environment]::GetFolderPath('Desktop')) '#{name}.lnk')",
-            ps_quote(app_bin), icon, arguments_ps(l))
+            ps_quote(app_bin), ps_quote(File.dirname(app_bin)), icon, arguments_ps(l))
           created << desktop
         end
         unless Carat.shell.run("powershell", ["-NoProfile", "-Command", stmts], nil)
@@ -158,17 +167,20 @@ module Carat
 
       # PS-фрагмент одного ярлыка: path — PS-выражение (строковый литерал
       # через ps_quote — кавычки обязательны — или вызов вида Join-Path),
-      # target — литерал ps_quote.
+      # target и workdir — литералы ps_quote. WorkingDirectory — каталог
+      # exe: иначе GUI стартует с cwd=$HOME и относительные пути (ассеты,
+      # libs рядом) не резолвятся.
       # Строки вместо heredoc: heredoc внутри макро-ветки компилятор не
       # разворачивает (unexpected token <<).
-      private def self.shortcut_ps(path : String, target : String, icon : String?,
-                                   arguments : String? = nil) : String
+      private def self.shortcut_ps(path : String, target : String, workdir : String,
+                                   icon : String?, arguments : String? = nil) : String
         icon_stmt = icon.try { |i| "$s.IconLocation = #{ps_quote("#{i},0")};" } || ""
         # Аргументы — только "'" → "''": ps_quote ломал бы "/" в значениях.
         args_stmt = arguments.try { |a| "$s.Arguments = '#{a.gsub('\'', "''")}';" } || ""
         [
           "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(#{path});",
           "$s.TargetPath = #{target};",
+          "$s.WorkingDirectory = #{workdir};",
           args_stmt,
           icon_stmt,
           "$s.Save();",
@@ -231,6 +243,8 @@ module Carat
         Dir.mkdir_p(macos)
         Dir.mkdir_p(resources)
         FileUtils.cp(app_bin, File.join(macos, name))
+        # libs.ship — туда же: @loader_path копии = Contents/MacOS
+        Libs.copy_companions(app_bin, File.join(macos, name))
         if icon_file
           FileUtils.cp(File.join(app_dir, "icons", icon_file), File.join(resources, "app.icns"))
         end
@@ -272,6 +286,7 @@ module Carat
           s << "Type=Application\n"
           s << "Name=#{name}\n"
           s << "Exec=\"#{app_bin}\"#{desktop_args(l)}\n"
+          s << "Path=#{File.dirname(app_bin)}\n" # cwd = каталог exe, не $HOME
           s << "Icon=#{File.join(app_dir, "icons", icon_file)}\n" if icon_file
           s << "Terminal=false\n"
           s << "Categories=Utility;\n"

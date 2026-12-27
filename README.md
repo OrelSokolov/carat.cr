@@ -347,6 +347,65 @@ belongs in the platform user dirs (`XDG_DATA_HOME`, `%APPDATA%`), not in
 carat's layout. Launchers reference absolute paths, so `carat update`
 regenerates them on every version change.
 
+### Dynamic libraries: `libs:` (system / ship)
+
+A binary may depend on dynamic libraries. carat knows exactly two kinds
+and handles them differently — there is no third:
+
+```yaml
+binaries:
+  kodkod:
+    main: src/kodkod.cr
+    libs:                            # per-OS selectors, like flags:; honors all:/each:
+      system:                        # must already exist on the host — checked BEFORE the build
+        linux:  [libsqlite3.so.0]    # the name the binary will ask the loader for (soname)
+        darwin: [libsqlite3.dylib]   # a bare name gets the platform prefix: sqlite3 -> libsqlite3.dylib
+      ship:                          # files of the shard, copied NEXT TO the binary
+        windows: [ext/sqlite3.dll, ext/kodkod_rec.dll, ext/gigastt_ffi.dll]
+        "*":     [ext/libkodkod_rec.so]
+```
+
+| `libs:`               | Binary lives in                 | PATH entry                                        |
+| --------------------- | ------------------------------- | ------------------------------------------------- |
+| none / only `system`  | `~/.carat/bin/<name>`           | the file itself (as always)                       |
+| has `ship` for your OS | `~/.carat/shards/<name>/bin/`  | Unix: symlink in `~/.carat/bin`; Windows: the directory is added to the PATH |
+
+- **`system:`** is probed the same way the application will load it
+  (`dlopen` / `LoadLibraryW`) before dependencies are installed or
+  anything is compiled. A missing one is a hard error with the loader's
+  own explanation — carat refuses to install a package that cannot start:
+  `kodkod: binary kodkod requires system library sqlite3.dll — install it first`.
+- **`ship:`** files are resolved from the shard root (globs allowed; a
+  missing explicit file is an author error and fails the install) and
+  placed next to the executable. On Windows, link-time DLLs that Crystal
+  copied next to the exe during the build are shipped automatically
+  (`ship (auto): sqlite3.dll`). The binary moves to its own shard directory
+  so DLLs of different shards never collide by name in `~/.carat/bin`.
+  Windows has no rpath — but the executable's directory is the **first**
+  DLL search path, so the app needs to know nothing about carat. On
+  Unix carat adds an rpath to the executable's directory at link time
+  (`$ORIGIN` / `@loader_path`; the loader resolves the symlink, so it
+  works through `~/.carat/bin` too) — this covers both link-time
+  libraries and `dlopen` by name. On Windows the shard directory is
+  added to the user PATH (machine PATH for `--system`); `carat remove`
+  removes the entry again. Launchers point at the real executable and
+  set its directory as the working directory, so relative paths work
+  under a desktop launcher too.
+- Project mode (`./.carat/bin`) and `carat deploy` (the release
+  directory) put `ship` files next to the binary directly — one project,
+  no name collisions.
+
+Author's side of the contract (carat cannot fix these for you):
+
+- macOS link-time `.dylib` must be built with `-install_name @rpath/<name>.dylib`,
+  otherwise the executable remembers the absolute path of your build machine.
+- Linux link-time `.so` must be shipped under its SONAME (`libfoo.so.1`) —
+  that is the name recorded in the executable.
+- Resolve your own assets relative to `File.realpath(Process.executable_path)`:
+  on macOS `Process.executable_path` may return the symlink in `~/.carat/bin`.
+- Prebuilt release archives: ship the libraries next to the binary (or
+  in a `lib/` directory) — carat installs them together.
+
 ### Deploy: daemons on a server
 
 A binary with a `daemon:` mapping is a system service, not a CLI tool —
@@ -575,12 +634,15 @@ binary is static.
    its own persistent compiler cache (`<shard>/.carat/cache/jN`) —
    concurrent compilers race on the shared `~/.cache/crystal`. Set
    `CARAT_JOBS=N` to bypass the adaptive sizing (benchmarks, A/B runs).
-5. **Link** — the binary is renamed into `~/.carat/bin/`. Overwriting an
-   existing binary always prints `WARNING: OVERWRITING WITH NEW BINARY` and
-   is recorded in the audit log (`~/.carat/logs/carat.log`), so silent
-   hijacking of your PATH is impossible. (Global installs only — project
-   rebuilds into `./.carat/bin` stay quiet: overwriting your own build is
-   the normal dev loop.)
+5. **Link** — the compiler writes into a private staging directory; only
+   the validated executable (and its `libs: ship:` files, see
+   [Dynamic libraries](#dynamic-libraries-lib-system--ship)) is moved
+   into the destination with a replace dance that also works over a
+   running executable. Overwriting an existing binary always prints
+   `WARNING: OVERWRITING WITH NEW BINARY` and is recorded in the audit
+   log (`~/.carat/logs/carat.log`), so silent hijacking of your PATH is
+   impossible. (Global installs only — project rebuilds into `./.carat/bin`
+   stay quiet: overwriting your own build is the normal dev loop.)
 
 ## Layout
 
@@ -588,17 +650,21 @@ binary is static.
 ~/.carat/bin/                    global binaries (entry points only)
 ~/.carat/examples/               global example binaries (--with-examples)
 ~/.carat/apps/<name>/            GUI apps (app:): binary + icons + manifest
+~/.carat/shards/<name>/bin/      binaries with libs.ship: exe + its libraries together
+                                 (Unix: symlink from ~/.carat/bin; Windows: dir on PATH)
 ~/.carat/shards/<name>/<identity>/ source store (tag: 1.2.3; HEAD: 1.2.3+git.commit.a1b2c3d4e5)
 ~/.carat/shards/<name>/current   installed version pointer
 ~/.carat/logs/carat.log          install/overwrite/update audit log
-~/.carat/tmp/                    staging for clones
+~/.carat/tmp/                    staging for clones and builds (empty between runs)
 ./.carat/bin/                    project binaries (carat install / carat exec)
 ./.carat/examples/               project example binaries (--with-examples)
 ./.carat/cache/jN/               per-worker crystal compiler caches (build pool)
 ```
 
 Only self-contained binaries ever go into the bin dir — no assets, no
-wrappers, no PATH pollution.
+wrappers, no PATH pollution. The one exception is a binary's own runtime
+libraries (`libs: ship:`), and those live with it in `shards/<name>/bin/`,
+never in `bin/`.
 
 ## Shell autocompletion
 
@@ -650,6 +716,10 @@ carat self update        # = carat update OrelSokolov/carat.cr;
 ```
 
 Rebuilding over the running binary is safe (build-to-temp + rename).
+For every other installed app `carat update` refuses while the app is
+running — `kodkod.exe is running (PID 1234): close it and rerun` — the
+check runs before the build, and carat never kills anything itself
+(an editor may hold unsaved buffers).
 
 ## Status and roadmap
 

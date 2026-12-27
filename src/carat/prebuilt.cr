@@ -218,10 +218,11 @@ module Carat
     # ------------------------------------------------------------------
 
     # Основной вход: найти ассет под платформу, скачать, проверить,
-    # распаковать, положить все binaries: в bin_dir. true — установлено,
-    # false — вызывающий собирает из исходников.
+    # распаковать, положить все binaries: (+ библиотеки из архива рядом) в
+    # bin_dir / каталог шарда. true — установлено, false — вызывающий
+    # собирает из исходников.
     def self.install(meta : ShardMeta, owner : String, repo : String,
-                     tag : String, bin_dir : String) : Bool
+                     tag : String, bin_dir : String, shard_bin_dir : String? = nil) : Bool
       specs = meta.binaries.specs
       return false if specs.empty? # пусть обычный путь даст свою ошибку
 
@@ -251,7 +252,7 @@ module Carat
       extracted = File.join(Paths.tmp_dir, "prebuilt-#{Random::Secure.hex(4)}")
       begin
         ok = extract(archive, extracted)
-        unless ok && place_binaries(meta, specs, extracted, bin_dir)
+        unless ok && place_binaries(meta, specs, extracted, bin_dir, shard_bin_dir)
           Carat.warning("WARNING: #{asset.name}: no usable #{meta.name} binaries inside; building from source")
           return false
         end
@@ -368,25 +369,57 @@ module Carat
       nil
     end
 
-    # Укладка в bin_dir: magic bytes, executable-бит, копия (не rename —
-    # tmp и системный каталог могут быть на разных устройствах),
-    # WARNING при перезаписи + аудит-лог — как у сборки из исходников.
-    private def self.place_binaries(meta : ShardMeta, specs, extracted : String, bin_dir : String) : Bool
+    # Библиотеки из архива для бинарника: конвенция релизного архива —
+    # `<name>` + `*.dll/*.so/*.dylib` рядом (или в `lib/` рядом с exe /
+    # в корне архива), плюс файлы libs.ship по basename (в архиве они
+    # лежат плоско). Отсутствие объявленного ship-файла в архиве — не
+    # ошибка: автор мог слинковать статически; сборка из исходников тогда
+    # тоже не помогла бы.
+    private def self.companions(extracted : String, exe : String,
+                                spec : ShardMeta::BinarySpec) : Array(String)
+      files = [] of String
+      seen = Set(String).new
+      roots = [File.dirname(exe), File.join(File.dirname(exe), "lib"), File.join(extracted, "lib")]
+      roots.each do |root|
+        next unless Dir.exists?(root)
+        Dir.children(root).sort.each do |f|
+          next unless Libs.library?(f) && File.file?(File.join(root, f))
+          files << File.join(root, f) if seen.add?(f.downcase)
+        end
+      end
+      Carat.select_flag_list(spec.libs.try(&.ship), Carat.os_family).each do |rel|
+        base = File.basename(rel)
+        next unless seen.add?(base.downcase)
+        found = Dir.glob(File.join(extracted, "**", base)).find { |p| File.file?(p) }
+        files << found if found
+      end
+      files
+    end
+
+    # Укладка: magic bytes, executable-бит, exe + компаньоны через
+    # Libs.place (каталог шарда, symlink/replace-танец), WARNING при
+    # перезаписи + аудит-лог — как у сборки из исходников. Бинарник
+    # изолируется и без объявления libs.ship, если архив принёс библиотеки:
+    # DLL не должны лежать в carat/bin.
+    private def self.place_binaries(meta : ShardMeta, specs, extracted : String,
+                                    bin_dir : String, shard_bin_dir : String?) : Bool
       Dir.mkdir_p(bin_dir)
       specs.each do |spec|
         src = find_extracted(extracted, spec.name)
         return false unless src
         return false unless Artifact.binary?(src)
-        target = File.join(bin_dir, Carat.bin_artifact_name(spec.name))
-        if File.exists?(target)
-          Carat.warning("WARNING: OVERWRITING WITH NEW BINARY: #{target}")
+        libs = companions(extracted, src, spec)
+        isolated = !libs.empty?
+        target = File.join(isolated && shard_bin_dir ? shard_bin_dir : bin_dir, Carat.bin_artifact_name(spec.name))
+        overwritten = File.exists?(target)
+        Libs.place(src, libs, spec, bin_dir, shard_bin_dir, warn_overwrite: true, isolated: isolated)
+        {% unless flag?(:windows) %}
+          File.chmod(target, 0o755)
+        {% end %}
+        if overwritten
           Carat.logger.log("overwrite #{target}: #{meta.name} #{meta.version} replaced previous binary (prebuilt)")
         end
-        {% if flag?(:windows) %}
-          File.delete(target) if File.exists?(target)
-        {% end %}
-        FileUtils.cp(src, target)
-        File.chmod(target, 0o755)
+        puts "Placed #{spec.name}#{libs.empty? ? "" : " + #{libs.size} lib(s)"} -> #{File.dirname(target)}"
       end
       true
     end

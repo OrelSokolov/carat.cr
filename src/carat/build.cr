@@ -206,26 +206,29 @@ module Carat
   # версию в бинарник на этапе компиляции ({{ env("SHARD_VERSION") }}).
   # Общий prebuild секции — `all: prebuild:` в binaries:/examples:
   # (см. ShardMeta::Section): один раз, а не по разу на каждый бинарник.
+  # shard_bin_dir — каталог шарда для бинарников с libs.ship (глобальная
+  # установка); nil — project/deploy: всё в out_dir (см. Libs.dest_dir).
   def self.build_binaries(meta : ShardMeta, dir : String, bin_dir : String,
                           release : Bool = true, warn_overwrite : Bool = true,
-                          version : String? = nil) : Array(String)
+                          version : String? = nil, shard_bin_dir : String? = nil) : Array(String)
     if meta.binaries.empty?
       raise Error.new("#{meta.name}: no binaries: entry in shard.yml — nothing to build")
     end
-    build_specs(meta, meta.binaries, dir, bin_dir, release, warn_overwrite, version)
+    build_specs(meta, meta.binaries, dir, bin_dir, release, warn_overwrite, version, shard_bin_dir)
   end
 
   # The optional examples: section — same build pipeline as binaries:, but
   # only built with --with-examples (never on a plain `carat install`).
   def self.build_examples(meta : ShardMeta, dir : String, examples_dir : String,
                           release : Bool = true, warn_overwrite : Bool = true,
-                          version : String? = nil) : Array(String)
-    build_specs(meta, meta.examples, dir, examples_dir, release, warn_overwrite, version)
+                          version : String? = nil, shard_bin_dir : String? = nil) : Array(String)
+    build_specs(meta, meta.examples, dir, examples_dir, release, warn_overwrite, version, shard_bin_dir)
   end
 
   private def self.build_specs(meta : ShardMeta, section : ShardMeta::Section,
                                dir : String, out_dir : String, release : Bool,
-                               warn_overwrite : Bool, version : String?) : Array(String)
+                               warn_overwrite : Bool, version : String?,
+                               shard_bin_dir : String?) : Array(String)
     unless shell.which("crystal")
       raise Error.new("crystal compiler not found in PATH")
     end
@@ -266,17 +269,57 @@ module Carat
     jobs = specs.map do |bin|
       build = ->(env : Hash(String, String)) {
         build_one(meta, bin, dir, out_dir, release, warn_overwrite,
-          os, dep_flags, dep_link_flags, version, env)
+          os, dep_flags, dep_link_flags, version, env, shard_bin_dir)
       }
       BuildPool::Job.new(bin.name, build)
     end
     BuildPool.new(dir, jobs).run
-    specs.map { |bin| File.join(out_dir, Carat.bin_artifact_name(bin.name)) }
+    specs.map { |bin| Libs.binary_path(bin, out_dir, shard_bin_dir) }
   end
 
-  # Сборка одного бинарника в staged-файл + rename (прямой -o поверх
-  # запущенного бинарника падает с ETXTBSY — актуально для
-  # `carat update carat`). env — CRYSTAL_CACHE_DIR воркера.
+  # Замена файла в каталоге назначения. Windows: запущенный exe нельзя
+  # удалить (ACCESS_DENIED), но можно переименовать — иначе carat self
+  # update не заменит сам себя; копия, а не rename — tmp и --system-каталог
+  # могут быть на разных устройствах. Unix: rename атомарен на одной ФС,
+  # через границу — копия через .new.
+  def self.replace_file(src : String, target : String) : Nil
+    {% if flag?(:windows) %}
+      if File.exists?(target)
+        begin
+          File.delete(target)
+        rescue File::Error
+          File.delete("#{target}.old") if File.exists?("#{target}.old")
+          File.rename(target, "#{target}.old")
+        end
+      end
+      FileUtils.cp(src, target)
+    {% else %}
+      begin
+        File.rename(src, target)
+      rescue File::Error
+        tmp = "#{target}.new"
+        FileUtils.cp(src, tmp)
+        File.rename(tmp, target)
+      end
+    {% end %}
+  end
+
+  # rpath к каталогу бинарника для libs.ship: ld.so/dyld резолвят реальный
+  # путь symlink'а, поэтому `$ORIGIN` = каталог с библиотеками и при
+  # запуске через carat/bin; покрывает и link-time, и dlopen по имени.
+  private def self.rpath_flag : String
+    {% if flag?(:darwin) %}
+      "-Wl,-rpath,@loader_path"
+    {% else %}
+      "-Wl,-rpath,$ORIGIN"
+    {% end %}
+  end
+
+  # Сборка одного бинарника: компилятор пишет всё (exe, PDB, .obj, DLL от
+  # copy_dlls) в закрытый staging в tmp — в каталоге назначения появляются
+  # только готовые файлы: exe + libs.ship, с replace-танцем на каждый
+  # (прямой -o поверх запущенного бинарника падает с ETXTBSY / LNK1201 на
+  # PDB). env — CRYSTAL_CACHE_DIR воркера.
   # version (имя тега установки / identity для HEAD) добавляется в env
   # как SHARD_VERSION — компилятор вшивает её в бинарник через
   # {{ env("SHARD_VERSION") }}.
@@ -284,22 +327,23 @@ module Carat
                              dir : String, out_dir : String, release : Bool,
                              warn_overwrite : Bool, os : String,
                              dep_flags : Array(String), dep_link_flags : Array(String),
-                             version : String?, env : Hash(String, String)) : Nil
-    target = File.join(out_dir, Carat.bin_artifact_name(bin.name))
-    overwritten = File.exists?(target)
-    if overwritten && warn_overwrite
-      warning("WARNING: OVERWRITING WITH NEW BINARY: #{target}")
-    end
+                             version : String?, env : Hash(String, String),
+                             shard_bin_dir : String?) : Nil
     puts "Building #{bin.name} (#{meta.name} #{meta.version}, #{release ? "release" : "dev"})..."
     # Свои флаги бинарника + флаги зависимостей, uniq с сохранением порядка
     # (свои первыми — селекторы зависимостей их не перекрывают).
     flags = (select_flag_list(bin.flags, os) + dep_flags).uniq
     link_flags = absolutize_link_flags(uniq_link_flags(select_flag_list(bin.link_flags, os) + dep_link_flags), dir)
+    # ship-файлы резолвятся до сборки: от них зависит rpath
+    ship = Libs.ship_files(bin, dir, os)
+    link_flags << rpath_flag unless ship.empty?
     args = ["build", "--no-color"]
     args << "--release" if release
     args += flags
     args += ["--link-flags", link_flags.join(' ')] unless link_flags.empty?
-    staged = "#{target}.new"
+    staging = File.join(Paths.tmp_dir, "build-#{bin.name}-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(staging)
+    staged = File.join(staging, Carat.bin_artifact_name(bin.name))
     args += ["-o", staged, bin.main]
     begin
       env = env.dup
@@ -310,25 +354,25 @@ module Carat
       unless Artifact.binary?(staged)
         raise Error.new("#{staged}: artifact is not a native executable (magic bytes check failed)")
       end
-      {% if flag?(:windows) %}
-        # rename поверх существующего не работает; запущенный exe нельзя
-        # удалить (ACCESS_DENIED), но можно переименовать в сторону —
-        # иначе carat self update не заменит сам себя.
-        if File.exists?(target)
-          begin
-            File.delete(target)
-          rescue File::Error
-            File.delete("#{target}.old") if File.exists?("#{target}.old")
-            File.rename(target, "#{target}.old")
-          end
-        end
-      {% end %}
-      File.rename(staged, target)
+      # ship-файлы — через копию в staging: replace_file на Unix делает
+      # rename, и файл уехал бы из сторa исходников (второй бинарник шарда
+      # его уже не найдёт)
+      staged_ship = ship.map do |c|
+        dst = File.join(staging, File.basename(c))
+        FileUtils.cp(c, dst)
+        dst
+      end
+      companions = staged_ship + Libs.auto_dlls(staging, ship)
+      isolated = !companions.empty?
+      dest = isolated && shard_bin_dir ? shard_bin_dir : out_dir
+      target = File.join(dest, Carat.bin_artifact_name(bin.name))
+      overwritten = File.exists?(target)
+      Libs.place(staged, companions, bin, out_dir, shard_bin_dir, warn_overwrite, isolated: isolated)
+      if overwritten
+        logger.log("overwrite #{target}: #{meta.name} #{meta.version} replaced previous binary")
+      end
     ensure
-      File.delete(staged) if File.exists?(staged)
-    end
-    if overwritten
-      logger.log("overwrite #{target}: #{meta.name} #{meta.version} replaced previous binary")
+      FileUtils.rm_rf(staging)
     end
   end
 end

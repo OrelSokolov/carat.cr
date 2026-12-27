@@ -39,16 +39,26 @@ jobs:
       - name: Verify artifact (ELF / Mach-O / PE magic bytes)
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            file=carat.exe; sig="4d5a"        # PE: MZ
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            file=carat;     sig="cffaedfe"    # Mach-O 64
-          else
-            file=carat;     sig="7f454c46"    # ELF
-          fi
           # od pads bytes differently on BSD (macOS) and GNU (linux/windows)
-          # runners — keep hex digits only (also drops any CR from Git Bash)
-          [ "$(head -c 4 "$file" | od -An -tx1 | tr -cd '0-9a-f')" = "$sig" ]
+          # runners, and Git Bash pipes are untrustworthy for binary — read
+          # the first 4 bytes with PowerShell on Windows, od elsewhere, and
+          # compare lowercase hex; on mismatch an ::error:: annotation with
+          # the actual bytes lands on the run page (readable without auth)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            want="4d5a" # PE: MZ
+            got="$(powershell -NoProfile -Command \
+              "\$b=[System.IO.File]::ReadAllBytes('carat.exe'); '{0:x2}{1:x2}{2:x2}{3:x2}' -f \$b[0],\$b[1],\$b[2],\$b[3]")"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            want="cffaedfe" # Mach-O 64
+            got="$(head -c 4 carat | od -An -tx1 | tr -cd '0-9a-f')"
+          else
+            want="7f454c46" # ELF
+            got="$(head -c 4 carat | od -An -tx1 | tr -cd '0-9a-f')"
+          fi
+          if [ "$got" != "$want" ]; then
+            echo "::error::magic bytes: got '$got', want '$want'"
+            exit 1
+          fi
 
       - name: Smoke test (--version)
         shell: bash

@@ -45,7 +45,7 @@ jobs:
           # compare lowercase hex; on mismatch an ::error:: annotation with
           # the actual bytes lands on the run page (readable without auth)
           if [ "$RUNNER_OS" = "Windows" ]; then
-            want="4d5a" # PE: MZ
+            want="4d5a9000" # PE: MZ + DOS stub padding (bytes 3-4 are 90 00)
             got="$(powershell -NoProfile -Command \
               "\$b=[System.IO.File]::ReadAllBytes('carat.exe'); '{0:x2}{1:x2}{2:x2}{3:x2}' -f \$b[0],\$b[1],\$b[2],\$b[3]")"
           elif [ "$RUNNER_OS" = "macOS" ]; then

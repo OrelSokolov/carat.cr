@@ -47,13 +47,15 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            file=carat.exe; sig="4d 5a"          # PE: MZ
+            file=carat.exe; sig="4d5a"        # PE: MZ
           elif [ "$RUNNER_OS" = "macOS" ]; then
-            file=carat;     sig="cf fa ed fe"    # Mach-O 64
+            file=carat;     sig="cffaedfe"    # Mach-O 64
           else
-            file=carat;     sig="7f 45 4c 46"    # ELF
+            file=carat;     sig="7f454c46"    # ELF
           fi
-          head -c 4 "$file" | od -An -tx1 | grep -q "$sig"
+          # od pads bytes differently on BSD (macOS) and GNU (linux/windows)
+          # runners — strip all whitespace and compare the hex string
+          [ "$(head -c 4 "$file" | od -An -tx1 | tr -d ' \n')" = "$sig" ]
 
       - name: Pack asset + sha256 sidecar
         shell: bash

@@ -77,13 +77,16 @@ module Carat
                             carat later installs by, from one tool. No argument:
                             calendar version YYYY.MM.DD (first bump of the day)
                             or YYYY.MM.DD.N (next; N over local and remote
-                            tags). patch|minor|major: semver step from the
-                            current version — refused for calendar versions
-                            (major > 2000). <version>: explicit. --dry-run
-                            prints the plan; --no-commit keeps the edit
-                            uncommitted (implies --no-tag); --push also pushes
-                            the branch and the tag to origin (nothing is
-                            pushed otherwise)
+                            tags) — refused unless the current version is
+                            calendar too (major > 2000), so the scheme is
+                            never switched silently. patch|minor|major: semver
+                            step from the current version — refused for
+                            calendar versions. <version>: explicit (the only
+                            way to switch the scheme). --dry-run prints the
+                            plan; --no-commit keeps the edit uncommitted
+                            (implies --no-tag); --push also pushes the branch
+                            and the tag to origin (nothing is pushed
+                            otherwise)
       carat deploy [src] [target]
                             Build and deploy a daemon shard to a Linux
                             server over ssh, capistrano-style: versioned

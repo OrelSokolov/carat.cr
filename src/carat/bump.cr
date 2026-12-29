@@ -6,9 +6,11 @@
 
 module Carat
   class Bump
-    # Версия с major выше этого порога — календарная (YYYY.MM.DD[.N]):
-    # semver-шаги patch|minor|major к ней не применяются, bump без аргумента
-    # или с явной версией — да.
+    # Версия с major выше этого порога — календарная (YYYY.MM.DD[.N]). Схема
+    # следующей версии наследуется от текущей: semver-шаги patch|minor|major
+    # — только от semver, bump без аргумента (календарный) — только от
+    # календарной; сменить схему можно лишь явной версией (`carat bump
+    # <version>`), чтобы 0.1.0 не превращался в 2026.12.29 молча.
     CALVER_MAJOR = 2000
 
     # Верхнеуровневая `version:` (column 0 — `version:` зависимостей с
@@ -89,13 +91,18 @@ module Carat
     # Следующая версия по аргументу командной строки:
     #   nil               → YYYY.MM.DD (первый bump за день) / YYYY.MM.DD.N
     #                       (N+1 по существующим тегам дня; авто-теги вида
-    #                       YYYY.MM.DD-<secs> не считаются);
+    #                       YYYY.MM.DD-<secs> не считаются); для не-календарной
+    #                       текущей версии отказ — иначе схема сменится молча;
     #   patch|minor|major → semver-шаг от текущей; для календарной версии
     #                       отказ — шаг не имеет смысла;
-    #   иное              → явная версия (v-префикс допустим).
+    #   иное              → явная версия (v-префикс допустим) — единственный
+    #                       способ сменить схему.
     # Результат не равен текущей и не занят тегом.
     def self.next_version(current : String, arg : String?, tags : Array(String), today : Time = Time.local) : String
       if arg.nil?
+        unless calver?(current)
+          raise Error.new("#{current} is not a calendar version (major <= #{CALVER_MAJOR}): `carat bump` without an argument yields YYYY.MM.DD[.N] and would switch the scheme — use `carat bump patch|minor|major` or `carat bump <version>`")
+        end
         day = today.to_s("%Y.%m.%d")
         max_n = 0
         taken = false

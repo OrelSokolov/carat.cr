@@ -71,6 +71,19 @@ module Carat
       carat only update     Same for update (shards update only)
                             (`shards` is a synonym of `only`: carat shards install)
       carat exec <cmd> ...  Run <cmd> with ./.carat/bin prepended to PATH
+      carat bump [patch|minor|major|<version>] [--dry-run] [--no-commit] [--no-tag] [--push]
+                            In a shard directory: set version in ./shard.yml,
+                            commit "Bump version to X" and tag X — the pair
+                            carat later installs by, from one tool. No argument:
+                            calendar version YYYY.MM.DD (first bump of the day)
+                            or YYYY.MM.DD.N (next; N over local and remote
+                            tags). patch|minor|major: semver step from the
+                            current version — refused for calendar versions
+                            (major > 2000). <version>: explicit. --dry-run
+                            prints the plan; --no-commit keeps the edit
+                            uncommitted (implies --no-tag); --push also pushes
+                            the branch and the tag to origin (nothing is
+                            pushed otherwise)
       carat deploy [src] [target]
                             Build and deploy a daemon shard to a Linux
                             server over ssh, capistrano-style: versioned
@@ -200,7 +213,7 @@ module Carat
   TEXT
 
   # Подкоманды для автокомплита; "__complete" скрытая — не показывается.
-  COMMANDS = ["install", "update", "user", "system", "dev", "only", "shards", "exec", "deploy", "logs", "status", "completion", "self"]
+  COMMANDS = ["install", "update", "user", "system", "dev", "only", "shards", "exec", "bump", "deploy", "logs", "status", "completion", "self"]
 
   # Канонический репозиторий carat — источник для `carat self ...`.
   CARAT_SOURCE = "OrelSokolov/carat.cr"
@@ -299,6 +312,16 @@ module Carat
       raise Error.new("usage: carat exec <cmd> [args]") unless cmd
       args = argv.size > 2 ? argv[2..] : [] of String
       exec_command(cmd, args)
+    when "bump"
+      rest = argv[1..]
+      dry_run = !rest.delete("--dry-run").nil?
+      commit = rest.delete("--no-commit").nil?
+      tag = rest.delete("--no-tag").nil?
+      push = !rest.delete("--push").nil?
+      if rest.size > 1
+        raise Error.new("usage: carat bump [patch|minor|major|<version>] [--dry-run] [--no-commit] [--no-tag] [--push]")
+      end
+      Bump.new(dry_run: dry_run, commit: commit, tag: tag, push: push).run(rest[0]?)
     when "deploy"
       rest = argv[1..]
       if rest[0]? == "rollback"
@@ -373,6 +396,7 @@ module Carat
     case typed.first?
     when nil       then COMMANDS + ["--help", "--version"]
     when "exec"    then typed.size == 1 ? exec_candidates : [] of String
+    when "bump"    then typed.size == 1 ? ["patch", "minor", "major", "--dry-run", "--no-commit", "--no-tag", "--push"] : [] of String
     when "install" then typed.size == 1 ? ["head", "--with-examples", "--system", "--version", "--build"] : [] of String
     when "update"  then installed_shards + ["head", "--with-examples", "--system", "--build"]
     when "user", "system"

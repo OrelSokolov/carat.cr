@@ -138,6 +138,7 @@ your terminal.
 | `carat shards install`  | Synonym of `carat only install`                                     |
 | `carat shards update`   | Synonym of `carat only update`                                      |
 | `carat exec <cmd> [args]`| Like `bundle exec`: runs `<cmd>` with `./.carat/bin` prepended to PATH |
+| `carat bump [patch\|minor\|major\|<version>]` | In a shard directory: set `version:` in `./shard.yml`, commit `Bump version to X` and tag `X` — the pair carat later installs by, produced by one tool (like `npm version`). No argument: calendar version `YYYY.MM.DD` (first bump of the day) / `YYYY.MM.DD.N` (next; N counted over local and remote tags). `patch\|minor\|major`: semver step from the current version — refused for calendar versions (major > 2000). `<version>`: explicit. `--dry-run` prints the plan; `--no-commit` keeps the edit uncommitted (implies `--no-tag`); `--no-tag` skips the tag; `--push` also pushes the branch and the tag to origin — nothing is pushed otherwise |
 | `carat deploy [src] [target]` | Build and deploy a daemon shard to a Linux server over ssh: versioned releases + `current` symlink + systemd units for `daemon:` binaries. `src`: the current directory (default), a local directory or a git source (`owner/repo` \| git URL) resolved like install — no checkout needed. Target: `user@host[:port]` or a server name from `deploy.yml` of the deployed shard; without a target — the single server defined there. Needs root or passwordless sudo on the server — fails fast, before the build |
 | `carat deploy rollback [target]` | Point `current` at the previous release and restart the services |
 | `carat logs [target]` | Last 200 `journalctl` lines of each deployed service |
@@ -259,9 +260,10 @@ in `link_flags` are resolved against the shard root (mold/ld do not open
 relative `--link-flags` paths).
 
 Version resolution mirrors `shards`: a `carat install`/`carat update`
-picks the **latest release tag** of the repository (annotate your tags:
-`git tag v1.2.0 && git push --tags`); untagged repos ride the default
-branch HEAD. `carat install head <src>` / `carat update head <src>` always
+picks the **latest release tag** of the repository (produce the tag and the
+matching `version:` in shard.yml together with `carat bump`, like
+`npm version`; by hand: `git tag v1.2.0 && git push --tags`); untagged repos
+ride the default branch HEAD. `carat install head <src>` / `carat update head <src>` always
 track fresh master — useful for experimental work-in-progress — with the
 install pinned per commit (`version+git.commit.<sha>`, the shard.lock
 notation), so updates follow every push even without a version bump.

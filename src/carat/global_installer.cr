@@ -146,8 +146,9 @@ module Carat
 
     # До зависимостей и сборки (fail fast, как check_writable_dir):
     # системные библиотеки из libs.system должны грузиться, запущенные
-    # бинарники шарда — быть закрыты (молчаливый kill недопустим: редактор
-    # с несохранёнными буферами).
+    # бинарники шарда — быть закрыты (только Windows; на Unix замена
+    # атомарным rename безопасна). Молчаливый kill недопустим: редактор
+    # с несохранёнными буферами.
     private def prepare_runtime(meta : ShardMeta, bin_dir : String) : Nil
       Libs.check_system(meta)
       Processes.guard(meta, bin_dir, shard_bin_dir(meta))

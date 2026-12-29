@@ -66,14 +66,15 @@ Windows — succeeds, старый exe переименован в `.old`, но�
 ## 2. Guard на запущенный процесс (P2)
 
 Молчаливый kill недопустим: kodkod — редактор с несохранёнными буферами.
-С §1 замена файлов уже безопасна (`.old`-переименование), guard нужен,
-чтобы старый процесс не жил дальше со сдвинутыми файлами и чтобы
-пользователь решал явно. Только детект + ошибка, никакого `--kill`.
+Только Windows: там запущенный exe не заменить, старый процесс живёт
+дальше со сдвинутыми файлами, и пользователь должен решить явно. На
+Unix `replace_file` — атомарный rename, старый процесс держит старый
+inode и продолжает работать, guard не нужен (`Processes.guard` — no-op).
+Только детект + ошибка, никакого `--kill`.
 
 - `Carat::Processes.running(paths : Array(String)) : Array({pid, path})`
   — Windows: PowerShell `Get-Process | ? { $_.Path -eq '<bin>' }`
-  (`-ErrorAction SilentlyContinue`: `$_.Path` бросает на protected);
-  Linux: readlink `/proc/*/exe`; macOS: `ps -axo pid=,comm=` по realpath.
+  (`-ErrorAction SilentlyContinue`: `$_.Path` бросает на protected).
   Собственный exe (`Process.executable_path`) исключается — иначе
   `carat self update` заблокирует сам себя.
 - `GlobalInstaller#install/#update` и `ProjectInstaller#run`: проверка

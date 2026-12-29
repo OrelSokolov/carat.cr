@@ -741,10 +741,12 @@ carat self update        # = carat update OrelSokolov/carat.cr;
 ```
 
 Rebuilding over the running binary is safe (build-to-temp + rename).
-For every other installed app `carat update` refuses while the app is
-running — `kodkod.exe is running (PID 1234): close it and rerun` — the
-check runs before the build, and carat never kills anything itself
-(an editor may hold unsaved buffers).
+On Windows a running exe cannot be replaced, so for every other
+installed app `carat update` refuses while the app is running —
+`kodkod.exe is running (PID 1234): close it and rerun` — the check runs
+before the build, and carat never kills anything itself (an editor may
+hold unsaved buffers). On macOS/Linux the rename is atomic and the old
+process keeps the old inode, so there is no such check.
 
 ## Status and roadmap
 

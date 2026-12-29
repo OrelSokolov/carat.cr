@@ -73,7 +73,7 @@ module Carat
       carat exec <cmd> ...  Run <cmd> with ./.carat/bin prepended to PATH
       carat bump [patch|minor|major|<version>] [--dry-run] [--no-commit] [--no-tag] [--push]
                             In a shard directory: set version in ./shard.yml,
-                            commit "Bump version to X" and tag X — the pair
+                            commit "Bump version to X" and tag vX — the pair
                             carat later installs by, from one tool. No argument:
                             calendar version YYYY.MM.DD (first bump of the day)
                             or YYYY.MM.DD.N (next; N over local and remote

@@ -1,11 +1,15 @@
 # carat bump: версия в shard.yml и релизный тег рождаются одной командой —
 # тем же инструментом, что потом ставит шард по этой паре (latest_tag читает
 # теги, clone_git — version из shard.yml), поэтому они не могут разъехаться.
+# Тег — v<version> (релизные workflow срабатывают на `tags: ["v*"]`),
+# version в shard.yml — без префикса.
 # Коммит и тег локальные; push — только по явному --push (как `npm version`,
 # без `git push --follow-tags`).
 
 module Carat
   class Bump
+    # Префикс релизного тега: version 1.2.3 → тег v1.2.3.
+    TAG_PREFIX = "v"
     # Версия с major выше этого порога — календарная (YYYY.MM.DD[.N]). Схема
     # следующей версии наследуется от текущей: semver-шаги patch|minor|major
     # — только от semver, bump без аргумента (календарный) — только от
@@ -43,11 +47,12 @@ module Carat
 
       meta = ShardMeta.from_file(shard_yml)
       new = Bump.next_version(meta.version, arg, existing_tags(remote: arg.nil?), Time.local)
+      tag_name = Bump.tag_name(new)
       puts "#{meta.name} #{meta.version} -> #{new}"
       if @dry_run
         steps = ["version: #{new} in shard.yml"]
         steps << "commit \"Bump version to #{new}\"" if @commit
-        steps << "tag #{new}" if tag
+        steps << "tag #{tag_name}" if tag
         steps << "push branch + tag to origin" if @push
         puts "dry-run: " + steps.join(", ")
         return
@@ -57,10 +62,10 @@ module Carat
       return unless @commit
       run_git(["add", "shard.yml"])
       run_git(["commit", "-m", "Bump version to #{new}"])
-      run_git(["tag", new]) if tag
+      run_git(["tag", tag_name]) if tag
       return unless @push
       run_git(["push", "origin", "HEAD"])
-      run_git(["push", "origin", new]) if tag
+      run_git(["push", "origin", tag_name]) if tag
     end
 
     # Все теги, которые могут занять следующее имя: локальные, а для
@@ -97,8 +102,10 @@ module Carat
     #                       отказ — шаг не имеет смысла;
     #   иное              → явная версия (v-префикс допустим) — единственный
     #                       способ сменить схему.
-    # Результат не равен текущей и не занят тегом.
+    # Результат не равен текущей и не занят тегом. Префикс тега не важен:
+    # v1.2.3 и 1.2.3 (теги до префикса) занимают одну и ту же версию.
     def self.next_version(current : String, arg : String?, tags : Array(String), today : Time = Time.local) : String
+      tags = tags.map(&.lchop(TAG_PREFIX))
       if arg.nil?
         unless calver?(current)
           raise Error.new("#{current} is not a calendar version (major <= #{CALVER_MAJOR}): `carat bump` without an argument yields YYYY.MM.DD[.N] and would switch the scheme — use `carat bump patch|minor|major` or `carat bump <version>`")
@@ -129,8 +136,13 @@ module Carat
                   arg.lchop('v')
                 end
       raise Error.new("shard.yml is already at #{current}") if version == current
-      raise Error.new("tag #{version} already exists") if tags.includes?(version)
+      raise Error.new("tag #{tag_name(version)} already exists") if tags.includes?(version)
       version
+    end
+
+    # Имя релизного тега для версии: 1.2.3 → v1.2.3.
+    def self.tag_name(version : String) : String
+      TAG_PREFIX + version
     end
 
     # semver-шаг: pre-release текущей отбрасывается (1.2.3-beta + patch →
